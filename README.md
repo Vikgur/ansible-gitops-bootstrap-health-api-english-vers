@@ -20,6 +20,8 @@
   * [Deployment Steps Logic](#deployment-steps-logic)
 * [Playbook: Execution Steps](#playbook-execution-steps)
 * [Implemented DevSecOps Practices](#implemented-devsecops-practices)
+  * [Access and Security](#access-and-security)
+  * [RBAC and Argo CD Security](#rbac-and-argo-cd-security)
   * [Security Architecture](#security-architecture)
   * [Coverage](#coverage)
     * [Basic Checks](#basic-checks)
@@ -39,14 +41,16 @@
 This project is a production-ready automated configuration management setup for the [`health-api`](https://github.com/vikgur/health-api-for-microservice-stack-english-vers) web application using **Ansible** and **GitOps powered by Argo CD**.  
 The repository bootstraps a k3s cluster on virtual machines in **Yandex Cloud**, installs system components (ingress, Argo CD, GHCR secrets), and prepares the environment for further management via GitOps.  
 
-Main objectives:  
-* full automation of master/worker node installation and configuration;  
-* preparing the environment for Argo CD and the GitOps pattern;  
-* configuring access to the private GHCR registry;  
-* installing the ingress controller;  
-* using [Makefile](#entry-point-makefile) and `bash` scripts for reproducible execution of steps;  
-* implementing up-to-date [DevSecOps practices](#implemented-devsecops-practices) with optimal coverage;  
-* organizing image delivery via the [GitOps scenario](#gitops-scenario).  
+Key Objectives:
+
+* full automation of master/worker node setup using Ansible;  
+* environment preparation for Argo CD and GitOps pattern;  
+* application of Projects, RBAC, and Git repositories configuration from [`argocd-config-health-api`](https://github.com/vikgur/argocd-config-health-api-english-vers);  
+* configuration of access to the private GHCR registry;  
+* deployment of the ingress controller;  
+* use of a [Makefile](#entry-point-makefile) and a series of `bash` scripts for reproducible execution;  
+* implementation of up-to-date [DevSecOps practices](#implemented-devsecops-practices) with optimal coverage;  
+* container delivery via [GitOps workflow](#gitops-workflow).
 
 ![UI](images/argo_cd.png)
 
@@ -101,7 +105,7 @@ The project also includes basic roles for a Fallback/Manual scenario:
 
 * **add_ips_to_hosts.sh** — collects node IPs and generates `ansible/inventories/<env>/hosts.yaml`.  
 * **sync_to_master.sh** — syncs directories (`ansible/`, `helm/`, `charts/`) to the master node.  
-* **run_ansible_on_master.sh** — runs the Ansible playbook from the master node (used in `make deploy`, `make bootstrap-argocd`).  
+* **run_ansible_on_master.sh** — runs the Ansible playbook directly from the master node (used by `make deploy`, `make bootstrap-argocd`) and applies the Argo CD configuration (Projects, RBAC, Git repositories) from the cloned GitOps repository.
 
 ---
 
@@ -140,6 +144,7 @@ All environment-specific data is placed in group_vars and inventories. Secrets a
 
 #### Core (GitOps):
    * **argocd** — install and bootstrap Argo CD in the cluster.  
+   * **argocd-config** — configuration of Projects, RBAC, Git repositories, and Argo CD controller parameters from the cloned argocd-config-health-api repository.
    * **common** — base environment setup (packages, ssh, system utilities).  
    * **docker** — install and configure docker/ctr utilities needed for working with images.  
    * **ghcr** — configure access to GitHub Container Registry (secrets, login).  
@@ -244,16 +249,19 @@ make all ENV=prod
 
 ---
 
-# Playbook: Execution Steps
+## Playbook: Execution Steps
 
-1. **Base setup** — install utilities, packages, and Python module for Kubernetes.
-2. **Agents** — provision k3s worker nodes and connect them to the master.
-3. **Namespace** — create `health-api` namespace for applications.
-4. **Tools** — install Helm, Helmfile, and plugins on the master.
-5. **Ingress** — deploy ingress-nginx for external traffic.
-6. **Argo CD** — install Argo CD in the `argocd` namespace.
-7. **GHCR secrets** — create `ghcr-secret` in `argocd` and `health-api` for private images.
-8. **Checks** — verify all nodes are in Ready status.
+1. **Base Setup** — install utilities, packages, and the Kubernetes Python module.
+2. **Agents** — deploy k3s worker nodes and connect them to the master.
+3. **Namespace** — create the `health-api` namespace for applications.
+4. **Tools** — install Helm, Helmfile, and required plugins on the master node.
+5. **Docker** — install Docker if needed for auxiliary tasks.
+6. **Ingress** — deploy ingress-nginx for external traffic access.
+7. **Argo CD** — install Argo CD into the `argocd` namespace.
+8. **GHCR Secrets** — create `ghcr-secret` in both `argocd` and `health-api` namespaces for private image access.
+9. **Checks** — verify that all nodes are in the Ready state.
+10. **Argo CD Config** — apply Argo CD configuration (Projects, RBAC, Repos) from the `argocd-config-health-api` repository.
+11. **NodePort (optional)** — patch ingress service to `NodePort` mode for external access without a load balancer.
 
 ---
 
@@ -286,6 +294,18 @@ Argo CD access will be:
 * IP restriction (Ingress annotations / firewall)
 
 If Ingress is exposed at `argocd.<domain>` and accessible from the internet, the login page will be available to anyone.
+
+## RBAC and Argo CD Security
+
+Argo CD implements centralized access control via an **RBAC policy** defined in the `argocd-config-health-api` repository (`argocd/cm/argocd-rbac-cm.yaml`):
+
+* `admin` role — full access to all applications and projects  
+* `stage-admin` role — limited access to the `stage` environment only  
+* Role assignment is based on groups (`g:devops`, `g:qa`)  
+* `prod` environment is protected by sync windows that restrict deployment time
+
+The RBAC policy is managed via GitOps and applied automatically from the configuration repository. This eliminates manual errors and ensures change auditability.
+
 
 ## Security Architecture
 
@@ -387,15 +407,15 @@ make lint-security
 
 ## OWASP Top-10 Compliance
 
-Brief mapping of project practices to OWASP Top-10:
+A brief mapping of project practices to the OWASP Top-10:
 
-* **A1 Broken Access Control** → closed workers, access only via master, stage/prod pattern.
-* **A2 Cryptographic Failures** → Ansible Vault for secrets, bcrypt hash for Argo CD password, `.vault_pass.txt` kept outside Git.
-* **A3 Injection** → no secrets in code, YAML and bash linters.
-* **A4 Insecure Design** → ansible-lint policy (production profile), stage/prod pattern.
-* **A5 Security Misconfiguration** → deny by default, closed ports, linters.
-* **A6 Vulnerable and Outdated Components** → partially: ansible-lint checks roles, package updates handled manually.
-* **A7 Identification and Authentication Failures** → bcrypt for Argo CD UI, GHCR tokens in Vault, no dedicated RBAC for ansible infra.
-* **A8 Software and Data Integrity Failures** → pre-commit, image delivery only through master.
-* **A9 Security Logging and Monitoring Failures** → partially: centralized logging planned (e.g., Loki).
-* **A10 SSRF** → less applicable in Ansible, restrict external `get_url` and control sources.
+- **A1 Broken Access Control** → private worker nodes, access only via master node, stage/prod pattern, centralized Argo CD RBAC with role- and namespace-based restrictions.
+- **A2 Cryptographic Failures** → secrets managed via Ansible Vault, bcrypt hash for Argo CD UI password, `.vault_pass.txt` excluded from Git.
+- **A3 Injection** → no secrets in code, enforced usage of ansible-lint, yamllint, and shellcheck.
+- **A4 Insecure Design** → strict stage/prod separation, ansible-lint with production profile, sync window enforcement for prod.
+- **A5 Security Misconfiguration** → closed ports, deny-by-default principle, restricted Argo CD permissions, configuration linting.
+- **A6 Vulnerable and Outdated Components** → partially addressed: ansible-lint checks roles; base packages updated via common role.
+- **A7 Identification and Authentication Failures** → bcrypt authentication for Argo CD UI, centralized RBAC with group-based access (`g:devops`, `g:qa`), GHCR tokens managed via Vault.
+- **A8 Software and Data Integrity Failures** → pre-commit hooks, image delivery centralized via master node only.
+- **A9 Security Logging and Monitoring Failures** → partially addressed: centralized logging planned (e.g., Loki + Promtail).
+- **A10 SSRF** → restricted use of `get_url` in Ansible, strict control over external data sources.

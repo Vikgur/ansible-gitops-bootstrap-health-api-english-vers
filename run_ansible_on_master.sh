@@ -86,12 +86,23 @@ mkdir -p ~/health-api/ansible/roles/k3s/files/
 cp ~/k3s-agent ~/health-api/ansible/roles/k3s/files/k3s
 cp ~/k3s-agent.env ~/health-api/ansible/roles/k3s/files/k3s-agent.env
 
-# 9. Install Ansible and run playbook
+# 9. Install Ansible and run the playbook
 sudo apt install -y ansible
 cd ~/health-api/ansible
+
+# 9.1. Fetch or update Argo CD configuration repository
+if [ ! -d ../argocd-config-health-api ]; then
+  git clone https://gitlab.com/vikgur/argocd-config-health-api.git ../argocd-config-health-api
+else
+  cd ../argocd-config-health-api
+  git pull
+  cd ../ansible
+fi
+
+# 9.2. Run Ansible: install roles and execute the playbook (including argocd-config)
 ansible-galaxy collection install -r requirements.yml
-ANSIBLE_ROLES_PATH=roles \\
-ansible-playbook -i inventories/$ENV/hosts.yaml playbook.yaml \\
---vault-password-file .vault_pass.txt \\
+ANSIBLE_ROLES_PATH=roles \
+ansible-playbook -i inventories/$ENV/hosts.yaml playbook.yaml \
+--vault-password-file .vault_pass.txt \
 --extra-vars "ENV=prod VERSION=v1.0.17"
 EOF
