@@ -20,7 +20,11 @@
   * [Deployment Steps Logic](#deployment-steps-logic)
 * [Playbook: Execution Steps](#playbook-execution-steps)
 * [Implemented DevSecOps Practices](#implemented-devsecops-practices)
-  * [Access and Security](#access-and-security)
+  * [Access (Authentication)](#access-authentication)  
+    * [SSO GitHub OAuth (`oidc` mode)](#sso-github-oauth-oidc-mode)  
+    * [SSO Dex (`dex` mode)](#sso-dex-dex-mode)  
+    * [Login/Password (`login` mode)](#loginpassword-login-mode)  
+    * [Access Control and Security](#access-control-and-security)
   * [RBAC and Argo CD Security](#rbac-and-argo-cd-security)
   * [Security Architecture](#security-architecture)
   * [Coverage](#coverage)
@@ -271,29 +275,57 @@ The project is organized around a secure `stage/prod` pattern with closed worker
 
 Required for checks: **ansible-lint**, **yamllint**, **shellcheck**, **pre-commit**, **gitleaks**.
 
-## Access and Security
+## Access (Authentication)
 
-**Generate bcrypt for Argo CD UI:**
+The project supports three authentication modes for Argo CD:
+
+* `oidc` — direct GitHub OAuth integration (primary)
+* `dex` — via the Dex OIDC proxy
+* `login` — basic login/password using bcrypt
+
+### SSO GitHub OAuth (`oidc` mode)
+
+Production uses GitHub SSO:
+
+* Direct integration via `oidc.config`
+* Uses GitHub organization groups: `g:devops`, `g:qa`
+* Security settings (RBAC, AppProjects) are based on these groups
+
+The Argo CD UI shows a **"Login with GitHub"** button.
+
+### SSO Dex (`dex` mode)
+
+The project also supports Dex-based SSO:
+
+* Dex acts as an OIDC proxy between Argo CD and GitHub
+* Uses the same GitHub groups: `g:devops`, `g:qa`
+* RBAC and AppProject permissions are configured the same as in `oidc` mode
+
+### Login/Password (`login` mode)
+
+To generate a bcrypt hash for the UI password:
 
 ```bash
 htpasswd -nbBC 10 admin 'MyStrongPass123' | cut -d: -f2
 ```
 
-* **admin** — login.
-* **MyStrongPass123** — password.
-* Output is a bcrypt hash to be inserted into `group_vars/master.yaml`.
+* **admin** — username
+* **MyStrongPass123** — password
 
-Argo CD access will be:
+Insert the result into `group_vars/master.yaml` as `admin_password_bcrypt`.
 
-* login: `admin`
+After deployment, access will be:
+
+* username: `admin`
 * password: `MyStrongPass123`
 
-**Access control:**
+This mode is used for local debugging or isolated environments without external SSO.
 
-* Login/password (`admin` + bcrypt hash)
-* IP restriction (Ingress annotations / firewall)
+### Access Control and Security
 
-If Ingress is exposed at `argocd.<domain>` and accessible from the internet, the login page will be available to anyone.
+* RBAC based on groups is enabled (defined in `argocd/cm/argocd-rbac-cm.yaml`)
+* In `oidc` and `dex` modes, roles are assigned automatically via GitHub login
+* In `login` mode, access is restricted by IP using Ingress annotations
 
 ## RBAC and Argo CD Security
 
@@ -405,17 +437,17 @@ make lint-security
 ```
 ---
 
-## OWASP Top-10 Compliance
+## OWASP Top-10 Mapping
 
-A brief mapping of project practices to the OWASP Top-10:
+Detailed mapping of project practices to the OWASP Top-10:
 
-- **A1 Broken Access Control** → private worker nodes, access only via master node, stage/prod pattern, centralized Argo CD RBAC with role- and namespace-based restrictions.
-- **A2 Cryptographic Failures** → secrets managed via Ansible Vault, bcrypt hash for Argo CD UI password, `.vault_pass.txt` excluded from Git.
-- **A3 Injection** → no secrets in code, enforced usage of ansible-lint, yamllint, and shellcheck.
-- **A4 Insecure Design** → strict stage/prod separation, ansible-lint with production profile, sync window enforcement for prod.
-- **A5 Security Misconfiguration** → closed ports, deny-by-default principle, restricted Argo CD permissions, configuration linting.
-- **A6 Vulnerable and Outdated Components** → partially addressed: ansible-lint checks roles; base packages updated via common role.
-- **A7 Identification and Authentication Failures** → bcrypt authentication for Argo CD UI, centralized RBAC with group-based access (`g:devops`, `g:qa`), GHCR tokens managed via Vault.
-- **A8 Software and Data Integrity Failures** → pre-commit hooks, image delivery centralized via master node only.
-- **A9 Security Logging and Monitoring Failures** → partially addressed: centralized logging planned (e.g., Loki + Promtail).
-- **A10 SSRF** → restricted use of `get_url` in Ansible, strict control over external data sources.
+- **A1 Broken Access Control** → isolated workers, access only through the master node, stage/prod environment pattern, centralized RBAC in Argo CD with role and namespace separation, enforced strictly via GitHub SSO.
+- **A2 Cryptographic Failures** → all secrets are stored in Ansible Vault, bcrypt hash used for `login` mode password, `.vault_pass.txt` excluded from Git.
+- **A3 Injection** → no secrets in the codebase, enforced linting with ansible-lint, yamllint, and shellcheck.
+- **A4 Insecure Design** → strict stage/prod separation, ansible-lint with production profile, sync window control in production.
+- **A5 Security Misconfiguration** → closed ports, deny-by-default access model, strict RBAC in Argo CD, configuration validation in CI.
+- **A6 Vulnerable and Outdated Components** → partially covered via role checks with ansible-lint, regular system package updates through the `common` role.
+- **A7 Identification and Authentication Failures** → centralized authentication via GitHub SSO, role assignment via GitHub groups (`g:devops`, `g:qa`), bcrypt used in `login` mode, GHCR tokens stored securely in Vault.
+- **A8 Software and Data Integrity Failures** → pre-commit hooks, image builds and delivery are centralized via the master node.
+- **A9 Security Logging and Monitoring Failures** → partially implemented: centralized logging with Loki and Promtail is planned.
+- **A10 SSRF** → restrictions on unsafe `get_url` usage, source validation in Ansible tasks.
