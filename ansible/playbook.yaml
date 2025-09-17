@@ -71,7 +71,21 @@
         name: k3s
         tasks_from: check_nodes
 
-# Optional: if NodePort is required for nginx
+- name: Configure Argo CD (config, projects, repos)
+  hosts: master
+  become: true
+  gather_facts: false
+  roles:
+    - argocd-config
+
+- name: Apply Argo CD Applications
+  hosts: master
+  become: true
+  gather_facts: false
+  roles:
+    - argocd-apps
+
+# Optional: patch nginx service to NodePort
 - name: Patch nginx service to NodePort
   hosts: master
   become: true

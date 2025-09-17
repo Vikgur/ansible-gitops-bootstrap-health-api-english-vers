@@ -50,6 +50,7 @@ Key Objectives:
 * full automation of master/worker node setup using Ansible;  
 * environment preparation for Argo CD and GitOps pattern;  
 * application of Projects, RBAC, and Git repositories configuration from [`argocd-config-health-api`](https://github.com/vikgur/argocd-config-health-api-english-vers);  
+* Applies Argo CD Applications (`stage`, `prod`) from [`gitops-apps-health-api`](https://github.com/vikgur/gitops-apps-health-api-english-vers), automatically pulling manifests based on the environment variable.
 * configuration of access to the private GHCR registry;  
 * deployment of the ingress controller;  
 * use of a [Makefile](#entry-point-makefile) and a series of `bash` scripts for reproducible execution;  
@@ -109,7 +110,7 @@ The project also includes basic roles for a Fallback/Manual scenario:
 
 * **add_ips_to_hosts.sh** — collects node IPs and generates `ansible/inventories/<env>/hosts.yaml`.  
 * **sync_to_master.sh** — syncs directories (`ansible/`, `helm/`, `charts/`) to the master node.  
-* **run_ansible_on_master.sh** — runs the Ansible playbook directly from the master node (used by `make deploy`, `make bootstrap-argocd`) and applies the Argo CD configuration (Projects, RBAC, Git repositories) from the cloned GitOps repository.
+* **run_ansible_on_master.sh** — runs the Ansible playbook directly from the master node (used by `make deploy`, `make bootstrap-argocd`) and applies the Argo CD configuration (Projects, RBAC, Git repositories) from the cloned GitOps repositories.
 
 ---
 
@@ -148,6 +149,7 @@ All environment-specific data is placed in group_vars and inventories. Secrets a
 
 #### Core (GitOps):
    * **argocd** — install and bootstrap Argo CD in the cluster.  
+   * **argocd-apps** — applies Argo CD Applications (`stage`, `prod`) from the pre-cloned `gitops-apps-health-api` repository.
    * **argocd-config** — configuration of Projects, RBAC, Git repositories, and Argo CD controller parameters from the cloned argocd-config-health-api repository.
    * **common** — base environment setup (packages, ssh, system utilities).  
    * **docker** — install and configure docker/ctr utilities needed for working with images.  
@@ -265,7 +267,8 @@ make all ENV=prod
 8. **GHCR Secrets** — create `ghcr-secret` in both `argocd` and `health-api` namespaces for private image access.
 9. **Checks** — verify that all nodes are in the Ready state.
 10. **Argo CD Config** — apply Argo CD configuration (Projects, RBAC, Repos) from the `argocd-config-health-api` repository.
-11. **NodePort (optional)** — patch ingress service to `NodePort` mode for external access without a load balancer.
+11. **Argo CD Applications** — applies `Application` manifests (`stage`, `prod`) from the `gitops-apps-health-api` repository using the `argocd-apps` role.
+12. **NodePort (optional)** — patch ingress service to `NodePort` mode for external access without a load balancer.
 
 ---
 
